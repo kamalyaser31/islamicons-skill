@@ -1,8 +1,8 @@
 # مهارة الأيقونات الإسلامية (`islamicons`)
 
-مهارة وكيل ذكاء اصطناعي (Agent Skill) مبنية وفق معيار [agentskills.io](https://agentskills.io) للوكلاء مثل Claude Code وGemini CLI وAntigravity، تمكّن الوكيل من البحث في مكتبة [nureddinhaji/islamicons](https://github.com/nureddinhaji/islamicons) المحلية واستخراج أيقونات SVG مضبوطةً على معيار العرض (`stroke-width="1.5"` و`overflow="visible"`) مع بيانها العربي والإنجليزي وإرشادات الوصولية، وذلك عند بناء صفحات الويب والأدوات التفاعلية والعروض والتطبيقات.
+مهارة وكيل ذكاء اصطناعي (Agent Skill) مبنية وفق معيار [agentskills.io](https://agentskills.io) للوكلاء مثل Claude Code وGemini CLI وAntigravity، تمكّن الوكيل من البحث في مكتبة [nureddinhaji/islamicons](https://github.com/nureddinhaji/islamicons) واستخراج أيقونات SVG مضبوطةً على معيار العرض (`stroke-width="1.5"` و`overflow="visible"`) مع بيانها العربي والإنجليزي وإرشادات الوصولية، وذلك عند بناء صفحات الويب والأدوات التفاعلية والعروض والتطبيقات.
 
-> **تنبيه مهم:** هذه المهارة لا تُضمّن ملفات الأيقونات داخلها؛ بل تستعلم عن نسخة محلية من مستودع `nureddinhaji/islamicons` (رخصة MIT، 264 أيقونة في 15 تصنيفاً).
+> **تنبيه مهم:** هذه المهارة لا تُضمّن ملفات الأيقونات داخلها؛ بل تقرؤها من نسخة محلية من مستودع `nureddinhaji/islamicons`، أو من حزمة `@islamicons/svg` المثبتة في مشروعك (رخصة MIT، 276 أيقونة في 15 تصنيفاً).
 
 ---
 
@@ -18,11 +18,21 @@
 ## المتطلبات
 
 - Python 3.10 أو أحدث (المكتبة القياسية وحدها، بلا اعتماديات خارجية).
-- نسخة محلية من مستودع الأيقونات:
+- أحد مصدرين للأيقونات:
+
+**حزمة npm:** إن كانت `@islamicons/svg` مثبتة في مشروعك وجدها السكربت وحده متى شُغّل من مجلد المشروع، بلا إعداد:
+
+```bash
+npm install @islamicons/svg
+```
+
+**أو نسخة من المستودع**، ولها الأولوية إذا ضُبط مسارها:
 
 ```bash
 git clone --depth 1 https://github.com/nureddinhaji/islamicons.git
 ```
+
+والبحث في النسخة المستنسخة أوسع، لأن حزمة npm خالية من أوصاف الأيقونات، فيبحث السكربت فيها في الأسماء والعناوين والوسوم وحدها، وينبّه إلى ذلك إذا لم يجد نتيجة. وخيار `--raw` يحتاج إلى النسخة المستنسخة كذلك.
 
 ---
 
@@ -46,9 +56,9 @@ npx skills add kamalyaser31/islamicons-skill -g
 .claude/skills/islamicons/
 ```
 
-### 3. تحديد مسار مكتبة الأيقونات
+### 3. تحديد مسار النسخة المستنسخة
 
-انسخ [config.example.ini](config.example.ini) إلى `config.local.ini` (مُستثنى من Git) وحدّد فيه مسار النسخة المحلية المستنسخة، أو مرّر المسار عبر المتغير البيئي `ISLAMICONS_DIR`.
+من اكتفى بحزمة npm فلا يحتاج إلى هذه الخطوة. ومن استنسخ المستودع فلينسخ [config.example.ini](config.example.ini) إلى `config.local.ini` (مُستثنى من Git) وليكتب فيه مسارها، أو ليمرّر المسار عبر المتغير البيئي `ISLAMICONS_DIR`.
 
 ---
 

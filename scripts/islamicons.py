@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Search and extract framed SVG icons from a local islamicons checkout."""
+"""Search and extract framed SVG icons from islamicons (checkout or npm package)."""
 
 from __future__ import annotations
 
@@ -10,10 +10,14 @@ import math
 import os
 import re
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 DEFAULT_STROKE_WIDTH = 1.5
+RAW_STROKE_WIDTH = 2.0
+NPM_STROKE_WIDTH = 1.5  # @islamicons/svg ships its files already framed
+NPM_PACKAGE = Path("node_modules") / "@islamicons" / "svg"
 CENTRE = 12.0
 PARAM_COUNTS = {
     "m": 2,
@@ -44,33 +48,76 @@ def _skill_dir() -> Path:
     return Path(__file__).resolve().parent.parent
 
 
-def resolve_repo_dir(cli_repo: str | None) -> Path:
-    """Resolve the islamicons repo path from CLI, env, or config.local.ini."""
-    if cli_repo:
-        candidate = Path(cli_repo).expanduser()
-    elif os.environ.get("ISLAMICONS_DIR"):
-        candidate = Path(os.environ["ISLAMICONS_DIR"]).expanduser()
-    else:
-        cfg_path = _skill_dir() / "config.local.ini"
-        if not cfg_path.exists():
+@dataclass(frozen=True)
+class Library:
+    """Icon files and metadata, whichever source they come from."""
+
+    icons_dir: Path
+    categories: list[dict[str, Any]]
+    icons: dict[str, dict[str, Any]]
+    base_stroke: float
+    is_npm: bool
+
+    def meta(self, name: str) -> dict[str, Any]:
+        if name not in self.icons:
+            raise FileNotFoundError(f"Icon not found: {name}")
+        return self.icons[name]
+
+
+def _configured_repo(cli_repo: str | None) -> Path | None:
+    """Return the checkout set by --repo, ISLAMICONS_DIR or config.local.ini."""
+    explicit = cli_repo or os.environ.get("ISLAMICONS_DIR")
+    if explicit:
+        return Path(explicit).expanduser()
+    parser = configparser.ConfigParser()
+    parser.read(_skill_dir() / "config.local.ini", encoding="utf-8-sig")
+    raw = parser.get("paths", "repo", fallback="").strip()
+    return _skill_dir() / Path(raw).expanduser() if raw else None
+
+
+def _find_npm_package(start: Path) -> Path | None:
+    """Look for an installed @islamicons/svg in start and its parent folders."""
+    for folder in (start, *start.parents):
+        if (folder / NPM_PACKAGE / "icons.json").is_file():
+            return folder / NPM_PACKAGE
+    return None
+
+
+def _read_json(path: Path) -> Any:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def load_library(cli_repo: str | None) -> Library:
+    """Load the configured checkout, or else the project's npm package."""
+    repo = _configured_repo(cli_repo)
+    if repo:
+        icons_dir = repo / "icons"
+        if not (icons_dir / "_categories.json").is_file():
             raise FileNotFoundError(
-                "No islamicons repo configured. Set --repo, ISLAMICONS_DIR, or "
-                f"copy config.example.ini to {cfg_path}."
+                f"Invalid islamicons repo (missing icons/_categories.json): {repo}"
             )
-        parser = configparser.ConfigParser()
-        parser.read(cfg_path, encoding="utf-8")
-        raw = parser.get("paths", "repo", fallback="").strip()
-        if not raw:
-            raise FileNotFoundError(f"[paths] repo is empty in {cfg_path}.")
-        candidate = Path(raw).expanduser()
-        if not candidate.is_absolute():
-            candidate = (_skill_dir() / candidate).resolve()
-    icons_dir = candidate / "icons"
-    if not (icons_dir / "_categories.json").is_file():
-        raise FileNotFoundError(
-            f"Invalid islamicons repo (missing icons/_categories.json): {candidate}"
+        icons = {
+            path.stem: _read_json(path)
+            for path in sorted(icons_dir.glob("*.json"))
+            if path.name != "_categories.json"
+        }
+        categories = _read_json(icons_dir / "_categories.json")
+        return Library(icons_dir, categories, icons, RAW_STROKE_WIDTH, False)
+    package = _find_npm_package(Path.cwd())
+    if package:
+        data = _read_json(package / "icons.json")
+        return Library(
+            package / "icons",
+            data["categories"],
+            data["icons"],
+            NPM_STROKE_WIDTH,
+            True,
         )
-    return candidate
+    raise FileNotFoundError(
+        "No islamicons source found. Either install @islamicons/svg in the project "
+        "and run from its folder, or clone the islamicons repository and set --repo, "
+        f"ISLAMICONS_DIR, or [paths] repo in {_skill_dir() / 'config.local.ini'}."
+    )
 
 
 def normalize_text(text: str) -> str:
@@ -213,13 +260,15 @@ def frame_svg(
     size: int = 24,
     stroke_width: float = DEFAULT_STROKE_WIDTH,
     color: str = "currentColor",
+    base_stroke: float = RAW_STROKE_WIDTH,
 ) -> str:
-    """Scale raw stroke-2 SVG to match islamicons frame.js presentation rules."""
+    """Scale an SVG drawn at base_stroke to islamicons frame.js presentation rules."""
     match = SVG_INNER_RE.search(raw_svg)
     if not match:
         raise ValueError(f"Could not extract <svg> inner markup for '{name}'.")
     inner = match.group(1).strip()
-    scale = 1.1 - stroke_width / 20.0
+    # A raw file is unscaled (1.1 - 2 / 20 = 1); an npm file already carries its scale.
+    scale = (1.1 - stroke_width / 20.0) / (1.1 - base_stroke / 20.0)
 
     def _replace_shape(shape_match: re.Match[str]) -> str:
         tag, attrs, close = shape_match.groups()
@@ -261,10 +310,6 @@ def frame_svg(
     )
 
 
-def load_categories(icons_dir: Path) -> list[dict[str, Any]]:
-    return json.loads((icons_dir / "_categories.json").read_text(encoding="utf-8"))
-
-
 def build_category_map(categories: list[dict[str, Any]]) -> dict[str, str]:
     mapping: dict[str, str] = {}
     for cat in categories:
@@ -273,27 +318,14 @@ def build_category_map(categories: list[dict[str, Any]]) -> dict[str, str]:
     return mapping
 
 
-def load_icon_meta(icons_dir: Path, name: str) -> dict[str, Any]:
-    meta_path = icons_dir / f"{name}.json"
-    if not meta_path.is_file():
-        raise FileNotFoundError(f"Icon metadata not found: {name}")
-    return json.loads(meta_path.read_text(encoding="utf-8"))
-
-
-def search_icons(
-    icons_dir: Path, categories: list[dict[str, Any]], query: str, limit: int
-) -> list[dict[str, Any]]:
+def search_icons(library: Library, query: str, limit: int) -> list[dict[str, Any]]:
     """Search icons across name, titles, tags, and descriptions."""
     tokens = [t for t in normalize_text(query).split() if t]
     if not tokens:
         return []
-    cat_map = build_category_map(categories)
+    cat_map = build_category_map(library.categories)
     scored: list[tuple[int, str, dict[str, Any]]] = []
-    for meta_path in sorted(icons_dir.glob("*.json")):
-        if meta_path.name == "_categories.json":
-            continue
-        name = meta_path.stem
-        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    for name, meta in library.icons.items():
         title_ar = normalize_text(meta.get("title", ""))
         title_en = normalize_text(meta.get("title_en", ""))
         tags_norm = [normalize_text(t) for t in meta.get("tags", [])]
@@ -346,7 +378,7 @@ def search_icons(
 
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Search and extract SVG icons from the local islamicons repo."
+        description="Search and extract SVG icons from an islamicons source."
     )
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument(
@@ -355,7 +387,7 @@ def _parse_args() -> argparse.Namespace:
     group.add_argument("--category", help="List icons inside a category id.")
     group.add_argument("--search", help="Search icons by Arabic or English keyword.")
     group.add_argument("--get", help="Get icon metadata and SVG by icon name.")
-    parser.add_argument("--repo", help="Path to islamicons repository checkout.")
+    parser.add_argument("--repo", help="Path to an islamicons clone.")
     parser.add_argument(
         "--limit", type=int, default=20, help="Max search results (default: 20)."
     )
@@ -391,9 +423,8 @@ def main() -> int:
         sys.stderr.reconfigure(encoding="utf-8")
     args = _parse_args()
     try:
-        repo = resolve_repo_dir(args.repo)
-        icons_dir = repo / "icons"
-        categories = load_categories(icons_dir)
+        library = load_library(args.repo)
+        categories = library.categories
 
         if args.categories:
             summary = [
@@ -422,7 +453,7 @@ def main() -> int:
                 raise ValueError(f"Unknown category '{args.category}'. Valid: {valid}")
             items = []
             for icon_name in cat["icons"]:
-                meta = load_icon_meta(icons_dir, icon_name)
+                meta = library.meta(icon_name)
                 items.append(
                     {
                         "name": icon_name,
@@ -439,7 +470,14 @@ def main() -> int:
             return 0
 
         if args.search:
-            results = search_icons(icons_dir, categories, args.search, args.limit)
+            results = search_icons(library, args.search, args.limit)
+            if not results and library.is_npm:
+                print(
+                    "Note: the npm package has no icon descriptions, so only names, "
+                    "titles and tags were searched. Try a synonym or --categories; "
+                    "a clone of the islamicons repository searches descriptions too.",
+                    file=sys.stderr,
+                )
             if args.json:
                 print(json.dumps(results, ensure_ascii=False, indent=2))
             elif not results:
@@ -454,13 +492,17 @@ def main() -> int:
             return 0
 
         name = args.get.removesuffix(".svg").removesuffix(".json")
-        svg_path = icons_dir / f"{name}.svg"
-        if not svg_path.is_file():
-            raise FileNotFoundError(f"Icon not found: {name}")
-        meta = load_icon_meta(icons_dir, name)
+        if args.raw and library.is_npm:
+            raise ValueError(
+                "--raw needs a clone of the islamicons repository: the npm package "
+                "has only the framed files, not the stroke-width 2 sources."
+            )
+        meta = library.meta(name)
         cat_map = build_category_map(categories)
         meta_out = {"name": name, "category": cat_map.get(name, ""), **meta}
-        raw_svg = svg_path.read_text(encoding="utf-8").strip()
+        raw_svg = (
+            (library.icons_dir / f"{name}.svg").read_text(encoding="utf-8").strip()
+        )
         svg_out = (
             raw_svg
             if args.raw
@@ -470,6 +512,7 @@ def main() -> int:
                 size=args.size,
                 stroke_width=args.stroke,
                 color=args.color,
+                base_stroke=library.base_stroke,
             )
         )
         if args.json:
